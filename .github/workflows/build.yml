@@ -3,51 +3,76 @@ name: Android Build
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - main
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Find ZIP
+        shell: bash
         run: |
-          ZIP=$(find . -maxdepth 2 -type f -name "*.zip" | head -n 1)
-          test -n "$ZIP" || { echo "ZIP not found"; exit 1; }
+          ZIP="$(find . -maxdepth 2 -type f -name '*.zip' -print -quit)"
+
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: ZIP file not found"
+            exit 1
+          fi
+
+          echo "Found ZIP: $ZIP"
           echo "ZIP=$ZIP" >> "$GITHUB_ENV"
 
       - name: Extract project
+        shell: bash
         run: |
           rm -rf extracted
-          mkdir extracted
+          mkdir -p extracted
+
           unzip -q "$ZIP" -d extracted
 
-          ROOT=$(find extracted -name "settings.gradle.kts" -type f -printf '%h\n' | head -n 1)
-          test -n "$ROOT" || { echo "settings.gradle.kts not found"; exit 1; }
+          ROOT="$(find extracted -name 'settings.gradle.kts' -type f -print -quit)"
 
-          echo "PROJECT_ROOT=$ROOT" >> "$GITHUB_ENV"
-          echo "Project root: $ROOT"
+          if [ -z "$ROOT" ]; then
+            echo "ERROR: settings.gradle.kts not found"
+            echo "Extracted files:"
+            find extracted -maxdepth 4 -type f | head -100
+            exit 1
+          fi
+
+          PROJECT_ROOT="$(dirname "$ROOT")"
+
+          echo "Project root: $PROJECT_ROOT"
+          echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Build
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Build APK
         working-directory: ${{ env.PROJECT_ROOT }}
+        shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: oxide-ld-debug
           path: ${{ env.PROJECT_ROOT }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
